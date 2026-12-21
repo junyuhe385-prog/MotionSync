@@ -1,0 +1,3 @@
+MotionSync R155 personal, non-commercial evaluation preview.
+No third-party weights, video, rigs or dependency code included. No rights to redistribute third-party material are granted.
+See README for the CPU package sources and the separate optional research backend. Retain third-party license files in the local environment.
