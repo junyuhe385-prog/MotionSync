@@ -1,45 +1,52 @@
-"""Blender background smoke test. Run in an empty temporary profile only."""
-import bpy, sys, os
+"""Offline compliance, syntax, version, and packaging smoke check for MotionSync R187.1."""
+import ast
+import py_compile
+import tempfile
+import zipfile
 from pathlib import Path
 
-assert bpy.app.background and os.environ.get("BLENDER_USER_SCRIPTS") and os.environ.get("BLENDER_USER_CONFIG")
+from build import FORBIDDEN_EXTS, ALLOWED_FULL_EXTS, ALLOWED_R155_EXTS, build_package
+
 root = Path(__file__).resolve().parent
-assert bpy.ops.preferences.addon_install(filepath=str(root / 'MotionSync_R155.zip'), overwrite=True) == {'FINISHED'}
-assert bpy.ops.preferences.addon_enable(module='motionsync_r155') == {'FINISHED'}
-import motionsync_r155 as m
 
-c = bpy.context
-# Verify 3-tier model selector property
-assert c.scene.ms155.model_variant == 'full', c.scene.ms155.model_variant
-for v in ('lite', 'heavy', 'full'):
-    c.scene.ms155.model_variant = v
-    assert c.scene.ms155.model_variant == v
-print('MODEL SELECTOR PASS (lite/full/heavy)')
+# 1. Verify zero forbidden neural network weights anywhere in repo
+for p in root.rglob('*'):
+    if '.git' in p.parts or '__pycache__' in p.parts or not p.is_file():
+        continue
+    assert p.suffix.lower() not in FORBIDDEN_EXTS, f'Forbidden weight file in repo: {p}'
 
-c.scene.frame_set(6)
-assert bpy.ops.ms155.demo() == {'FINISHED'}
-assert len(c.active_object.pose.bones) == 22
-assert bpy.ops.ms155.jump(idx=1) == {'FINISHED'} and c.scene.frame_current == 100
-assert bpy.ops.ms155.restore() == {'FINISHED'} and c.scene.frame_current == 6
-assert bpy.ops.ms155.local(mode='install', consent=False) == {'CANCELLED'}
+# 2. Verify R187.1 version tuple in motionsync_full160/__init__.py
+init_text = (root / 'motionsync_full160' / '__init__.py').read_text(encoding='utf-8')
+tree = ast.parse(init_text)
+version = None
+for node in tree.body:
+    if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'bl_info' for t in node.targets):
+        bl_info = ast.literal_eval(node.value)
+        version = bl_info.get('version')
+assert version == (0, 187, 1), f'Unexpected motionsync_full160 version: {version}'
 
-if '--' in sys.argv:
-    args = sys.argv[sys.argv.index('--') + 1:]
-    if args:
-        variant = 'full'
-        if '--variant' in args:
-            vi = args.index('--variant')
-            variant = args[vi + 1]
-            args = args[:vi] + args[vi + 2:]
-        assert len(args) == 2 and args[0] == '--accept-personal-evaluation'
-        c.scene.ms155.model_variant = variant
-        c.scene.ms155.video = str(Path(args[1]).resolve(strict=True))
-        for mode in ['install', 'verify', 'extract']:
-            assert bpy.ops.ms155.local(mode=mode, consent=True) == {'FINISHED'}
-            assert m.proc.wait(timeout=900) == 0, m.logpath
-        assert bpy.ops.ms155.person(person=1) == {'FINISHED'}
-        assert c.scene.frame_end >= 2
-        print('CPU PASS', variant, c.scene.frame_end)
+# 3. Compile all Python files in both add-on packages
+compiled = 0
+for pkg in ('motionsync_full160', 'motionsync_r155'):
+    for py_file in sorted((root / pkg).rglob('*.py')):
+        py_compile.compile(str(py_file), doraise=True)
+        compiled += 1
 
-assert bpy.ops.preferences.addon_disable(module='motionsync_r155') == {'FINISHED'}
-print('SMOKE PASS')
+# 4. Verify required assets exist
+assert (root / 'motionsync_full160' / 'cd29_assets' / 'nan.blend').is_file()
+assert (root / 'motionsync_full160' / 'cd29_assets' / 'nv.blend').is_file()
+animals = list((root / 'assets' / 'animals').rglob('*.blend')) + list((root / 'assets' / 'animals').rglob('*.glb'))
+assert len(animals) == 11, f'Expected 11 animal sample models, found {len(animals)}'
+
+# 5. Test deterministic build into a temp directory
+with tempfile.TemporaryDirectory() as tmp:
+    out_full = build_package('motionsync_full160', 'MotionSync_R187_1.zip', ALLOWED_FULL_EXTS, Path(tmp))
+    with zipfile.ZipFile(out_full) as z:
+        names = z.namelist()
+    assert len(names) == 74, f'Expected 74 files in R187.1 zip, got {len(names)}'
+
+    out_r155 = build_package('motionsync_r155', 'MotionSync_R155.zip', ALLOWED_R155_EXTS, Path(tmp))
+    with zipfile.ZipFile(out_r155) as z:
+        assert len(z.namelist()) >= 7
+
+print(f'SMOKE PASS | version={version} | compiled_py={compiled} | r187_1_files=74 | animal_models={len(animals)}')

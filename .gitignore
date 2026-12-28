@@ -3,6 +3,7 @@ __pycache__/
 *.log
 *.npz
 *.npy
+*.zip
 *.blend
 *.blend1
 *.mp4
@@ -15,6 +16,7 @@ __pycache__/
 *.ckpt
 *.pth
 *.pt
+*.safetensors
 *.bin
 *.xml
 *.pkl
@@ -26,3 +28,7 @@ downloads/
 take-*/
 run_*/
 .cache*/
+
+# Explicitly tracked character & animal starter assets (zero engine / zero weights)
+!motionsync_full160/cd29_assets/*.blend
+!assets/animals/**/*.blend
